@@ -1,5 +1,7 @@
 # Shared patterns carry a miniature as an attached image, not a link preview
 
+_Superseded by ADR-0009 (2026-11-21): every pattern link now gets its own preview, a square crop drawn by the Worker, and Udostępnij shares only the link._
+
 Messaging apps build link previews by fetching the URL on their own servers and reading `og:image`, but the pattern lives in the hash (ADR-0001), which never reaches the host, and GitHub Pages serves the same `index.html` for every link. So **Udostępnij** attaches a Share Image of the pattern as a file to the system share, with the link in the message text; WhatsApp sends it as a photo with the link as its caption. The site itself has one fixed `og:image`, so links shared without the image still show a generic card.
 
 ## Considered Options

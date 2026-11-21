@@ -2,7 +2,7 @@ import { MAX_COLOURS, MAX_HEIGHT, MAX_WIDTH, type Pattern } from './pattern';
 import type { CraftState } from './progress';
 
 /**
- * Pattern Link payload (ADR-0003):
+ * Pattern Link payload (ADR-0003), carried in the link's query string (ADR-0008):
  *   [format version: u8] + deflate-raw(body), encoded as base64url.
  * The version byte stays outside the compressed body so future versions may change compression too.
  *
@@ -210,16 +210,4 @@ export async function decodePattern(payload: string): Promise<DecodedLink> {
     pattern: { name, width, height, palette, beads },
     state: { progress, direction },
   };
-}
-
-export function patternLinkUrl(baseUrl: string, payload: string): string {
-  return `${baseUrl}#p=${payload}`;
-}
-
-/** Extracts the payload from a location hash or a full Pattern Link; null if there is none. */
-export function payloadFromLink(link: string): string | null {
-  const hashIndex = link.indexOf('#');
-  if (hashIndex < 0) return null;
-  const payload = new URLSearchParams(link.slice(hashIndex + 1)).get('p');
-  return payload ? payload.trim() : null;
 }

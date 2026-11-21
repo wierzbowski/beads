@@ -1,5 +1,7 @@
 # No backend: the pattern lives entirely in the link
 
+_Superseded by ADR-0008 (2026-11-21): the app now runs on a Cloudflare Worker with KV, and the payload moved from the `#hash` into the URL so the Worker can serve link previews. The link still carries the whole pattern._
+
 The app is a static site on GitHub Pages with no server, database or accounts. A pattern link carries the whole pattern (grid, palette, labels, name) plus progress and reading direction, so sharing a pattern is just sending a WhatsApp message. Patterns are small (at most 50 × 500 beads, 32 colours), which keeps links short enough for messaging apps.
 
 ## Considered Options

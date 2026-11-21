@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodePattern, encodePattern, PatternLinkError, patternLinkUrl, payloadFromLink } from './codec';
+import { decodePattern, encodePattern, PatternLinkError } from './codec';
 import { patternFromRows } from './testPatterns';
 import type { Pattern } from './pattern';
 
@@ -58,20 +58,5 @@ describe('Pattern Link codec', () => {
   it('rejects a truncated link', async () => {
     const payload = await encodePattern(pattern, { progress: 0, direction: 'ltr' });
     await expect(decodePattern(payload.slice(0, payload.length - 6))).rejects.toBeInstanceOf(PatternLinkError);
-  });
-});
-
-describe('link helpers', () => {
-  it('builds and parses links', () => {
-    const url = patternLinkUrl('https://wierzbowski.github.io/beads/', 'abc-_123');
-    expect(url).toBe('https://wierzbowski.github.io/beads/#p=abc-_123');
-    expect(payloadFromLink(url)).toBe('abc-_123');
-    expect(payloadFromLink('#p=xyz')).toBe('xyz');
-  });
-
-  it('returns null without a payload', () => {
-    expect(payloadFromLink('https://wierzbowski.github.io/beads/')).toBeNull();
-    expect(payloadFromLink('')).toBeNull();
-    expect(payloadFromLink('#')).toBeNull();
   });
 });

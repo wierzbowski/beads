@@ -1,0 +1,28 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	// Served at https://beads.wierzbowski.workers.dev (ADR-0008).
+	"name": "beads",
+	"main": "./worker/index.ts",
+	"compatibility_date": "2026-11-01",
+	"assets": {
+		"binding": "ASSETS",
+		"not_found_handling": "single-page-application",
+		// Everything else is a plain asset, or index.html for the app's own paths.
+		"run_worker_first": [
+			"/w",
+			"/g/*",
+			"/img/*",
+			"/api/*"
+		]
+	},
+	"kv_namespaces": [
+		{
+			"binding": "BEADS",
+			// From `pnpm wrangler kv namespace create BEADS`.
+			"id": "fe17ca6c779f434fa3d1139bb6570822"
+		}
+	],
+	"observability": {
+		"enabled": true
+	}
+}

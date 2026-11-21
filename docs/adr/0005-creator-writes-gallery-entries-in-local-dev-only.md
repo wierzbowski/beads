@@ -1,5 +1,7 @@
 # The Creator writes Gallery entries, in local dev only
 
+_Superseded by ADR-0008 (2026-11-21): Dodaj do galerii now works on the deployed site, writing to KV through the Worker with the passphrase; the dev-server plugin is removed and the Same Pattern checks move to the Worker._
+
 Hand-editing `src/gallery.ts` after every new pattern was tedious, so the Creator gets a **Dodaj do galerii** button that adds or replaces the entry itself. It only exists under `pnpm dev`: a Vite dev-server plugin edits the file on disk, and the production build has neither the button nor the endpoint. The gallery stays a curated file in the repo (ADR-0004) and the deployed site stays backend-free (ADR-0001). Committing and pushing remain manual, since that is the moment the change is reviewed and published.
 
 ## Considered Options

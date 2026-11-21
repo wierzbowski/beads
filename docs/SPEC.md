@@ -4,23 +4,31 @@ Vocabulary follows [GLOSSARY.md](../GLOSSARY.md). Architectural decisions are in
 
 ## Platform
 
-- Static site served from GitHub Pages at `https://wierzbowski.github.io/beads/`, deployed from this repo by a GitHub Action.
-- Vite + TypeScript, no UI framework, `pnpm`. Vite `base` is `/beads/`.
+- A Cloudflare Worker with static assets at `https://beads.wierzbowski.workers.dev/`, on the free plan (ADR-0008). The Worker serves the built app, the Gallery API, Open Graph tags and Share Images; Workers KV (binding `BEADS`) holds the Gallery and the Share Images.
+- Vite + TypeScript, no UI framework, `pnpm`. Vite `base` is `/`.
 - Target device: Android phone (Chrome and WhatsApp's in-app browser). The Creator must also work on desktop.
 - UI language: Polish only. Light theme only, neutral light-grey background.
-- Plain website, not a PWA. No server, no accounts.
+- Plain website, not a PWA. No accounts; changing the Gallery needs the Passphrase.
+
+### Deployment and development
+- Workers Builds deploys every push to `main`: build command `pnpm test && pnpm build`, deploy command `pnpm wrangler deploy`. Failing tests block the deploy. Gallery changes need no deploy.
+- `pnpm dev` runs the Worker inside the Vite dev server (`@cloudflare/vite-plugin`) with a local, simulated KV. `pnpm gallery:seed-local` loads the local KV from `scripts/gallery-seed.json` (the format Eksportuj downloads, so a fresh export can replace it). Dev never touches the real Gallery; `pnpm gallery:import` writes the same file to the real one, for the one-time import.
+- The Passphrase is the Worker secret `GALLERY_PASSPHRASE` (`wrangler secret put`); locally it comes from `.dev.vars`, which is not committed.
 
 ## Routes
 
-All routing uses the URL hash, so GitHub Pages only ever serves `index.html`.
+Routing uses paths. The Worker handles `/w`, `/g/…`, `/img/…` and `/api/…` itself; every other path gets `index.html`, and the page picks the view from the path.
 
-- `#p=<payload>`: Crafting View for that pattern.
-- `#kreator`: Creator.
-- No hash, or any other hash: Gallery (the home page).
+- `/w?p=<payload>`: Crafting View for that pattern (Pattern Link).
+- `/g/<gallery name>`: Crafting View for that Gallery entry (Gallery Link).
+- `/kreator`: Creator.
+- `/` or any other path: Gallery (the home page).
+
+`#p=` links are no longer read (ADR-0008).
 
 ## Pattern Link
 
-- Form: `https://wierzbowski.github.io/beads/#p=<payload>`.
+- Form: `https://beads.wierzbowski.workers.dev/w?p=<payload>`.
 - Payload: a format version byte, followed by a body compressed with `deflate-raw` (`CompressionStream`), all encoded as base64url. The version byte stays uncompressed so a future version may change compression too. Body fields in order:
   1. width, height
   2. palette: count, then per bead colour: RGB + label (UTF-8)
@@ -29,8 +37,31 @@ All routing uses the URL hash, so GitHub Pages only ever serves `index.html`.
   5. reading direction (left→right / right→left)
   6. bead grid: palette indices, bit-packed at `ceil(log2(paletteSize))` bits per bead, row by row
 - The exact byte layout is documented in `src/core/codec.ts`.
-- Decoders must accept every format version ever released (ADR-0003).
-- An invalid or corrupted payload shows a clear Polish error instead of a broken view, with a link to the Creator (`#kreator`).
+- Decoders must accept every format version ever released (ADR-0003); the payload moved from the hash to the query string, the format did not.
+- An invalid or corrupted payload shows a clear Polish error instead of a broken view, with a link to the Creator (`/kreator`).
+
+## Gallery Link
+
+- Form: `https://beads.wierzbowski.workers.dev/g/<gallery name>`. It carries no progress.
+- The Worker looks the name up in the Gallery and puts the entry's payload into the served page, so it opens without a separate request. Once open, the address bar is replaced with the entry's Pattern Link (`history.replaceState`), so browser history and tabs keep the exact pattern being woven even if the entry is later replaced.
+- An unknown name (renamed or deleted entry) opens the Gallery with the notice **Nie ma takiego wzoru w galerii**. No redirects from old names.
+
+## Link previews
+
+Every page carries Open Graph tags, added by the Worker to `index.html` as it is served (ADR-0009).
+
+- Pattern Link and Gallery Link with a valid payload:
+  - `og:title`: the pattern name, or **Koraliki** if it is empty.
+  - `og:description`: size and colour count, e.g. `17 × 67 · 6 kolorów` (`1 kolor`, `2–4 kolory`, `5+ kolorów`, following Polish plural rules).
+  - `og:image`: `https://beads.wierzbowski.workers.dev/img/<fingerprint>.png?p=<payload>`, with `og:image:width` and `og:image:height`.
+  - `og:url`: the requested address.
+- Every other page, and links whose payload does not decode: `og:title` **Koraliki**, `og:description` **Wzory na krosno koralikowe**, `og:image` the committed `public/og.png` (a 1200 × 630 Gallery-style render of the first 35 rows of `truskawka_6`, turned on its side, on the app background).
+
+### Share Image
+- A square PNG of about 600 × 600 px: the middle of the pattern in the Gallery tile style (rounded beads with gaps, outlined light colours) on the app background `#f4f3f1`. No text.
+- A tall pattern shows its full width and as many middle rows as fill the square at the beads' proportions; a wide pattern shows its full height and its middle columns. Beads are whole pixels, so the drawing is centred with a thin margin of background.
+- `/img/<fingerprint>.png?p=<payload>`: the Worker returns the image stored in KV under `img:<fingerprint>`; if there is none, it decodes the payload, checks that its fingerprint matches the path (otherwise 404), draws the PNG in plain TypeScript (no canvas in Workers), stores it, and returns it. Responses are cached as immutable, since a fingerprint always means the same image.
+- Fallback, only if drawing the largest pattern (50 × 500) does not fit the free plan's 10 ms CPU limit: the browser draws the image with canvas and uploads it (`PUT /img/<fingerprint>.png`, with the Passphrase) when Udostępnij, Kopiuj link or Dodaj do galerii is used. A link with no stored image then gets the generic `og.png` in its tags.
 
 ## Same Pattern and saved state
 
@@ -38,15 +69,32 @@ All routing uses the URL hash, so GitHub Pages only ever serves `index.html`.
 - Progress and reading direction are saved in `localStorage` under the fingerprint.
 - On open: if `localStorage` has state for this fingerprint, it wins; otherwise the link's progress and direction are used (ADR-0002).
 - Every change to progress or direction updates both `localStorage` and the address bar (`history.replaceState`), so the current URL always reflects the latest state.
+- `localStorage` belongs to the site's address, so progress saved on the old GitHub Pages site does not carry over (ADR-0008).
 
 ## Gallery
 
 ### Source
-- A curated map in `src/gallery.ts`, bundled at build time (ADR-0004): `{ "<gallery name>": "<payload>" }`, where the payload is the part of a pattern link after `#p=`.
-- The gallery name is the key, not the name inside the payload; size and preview are decoded from the payload.
-- Gallery order is file order; new patterns go at the top.
-- A corrected pattern replaces its old payload.
-- Entries are added by hand or with the Creator's **Dodaj do galerii** (local dev only, ADR-0005). Hand edits are not checked for the Same Pattern under another name.
+- One KV value under the key `gallery` (ADR-0008): `{ "revision": <number>, "entries": [{ "name": "<gallery name>", "payload": "<payload>" }, …] }`. Array order is the Gallery Order.
+- The gallery name is the entry's key, not the name inside the payload; size and preview are decoded from the payload.
+- New entries go at the top. A corrected pattern replaces its old payload, keeping its position.
+- The initial entries are imported once from the former `src/gallery.ts`; that file is then removed.
+
+### Gallery API
+- `GET /api/gallery`: the whole value. Public. Not cached by the browser, so a reload always shows the latest Gallery (KV itself may lag up to about a minute at other locations).
+- `POST /api/gallery`: one change, with the Passphrase in the `Authorization: Bearer …` header and the `revision` the change is based on. Actions:
+  - `check { name, payload }`: writes nothing; reports whether the name is taken, whether that entry's payload is identical, and every other gallery name holding the Same Pattern (by fingerprint).
+  - `add { name, payload }`: new entry at the top. Rejected if the name is taken.
+  - `replace { name, payload }`: swaps the entry's payload in place.
+  - `rename { name, newName }`: keeps the position. Rejected if `newName` is taken.
+  - `delete { name }`.
+  - `reorder { names }`: the full list of gallery names in the new order; rejected unless it is exactly the current names.
+- The Worker validates every gallery name (rules under Dodaj do galerii) and decodes every payload before writing. On success it bumps `revision` and returns the new value.
+- Errors: wrong or missing Passphrase → 401; a `revision` other than the current one → 409, shown as **Galeria zmieniła się, odśwież**; invalid name or payload, or a taken name → 422 with a Polish message.
+
+### Passphrase
+- Asked for in an in-page dialog (never the browser's own prompt) the first time a change is attempted on a device, then remembered in `localStorage`.
+- A 401 forgets the remembered Passphrase and asks again, saying **Nieprawidłowe hasło.** Cancelling abandons the change.
+- The Worker compares it in constant time.
 
 ### Layout
 - Search field at the top: filters by gallery name, case- and diacritic-insensitive substring (`zolw` finds `Żółw`), updated as you type.
@@ -57,17 +105,30 @@ All routing uses the URL hash, so GitHub Pages only ever serves `index.html`.
   - Gallery name.
   - Size, e.g. `17 × 67`.
   - Progress saved on this device, if any: `done / total` with a thin bar, or **Ukończony** when finished. Nothing for patterns never started.
-- Tapping a tile opens `#p=<payload>` as a normal navigation, so Back returns to the Gallery. Saved progress still wins over the link's (ADR-0002).
+- Each tile is a link to its Gallery Link (`/g/<gallery name>`), opened as a normal navigation, so Back returns to the Gallery and long-pressing a tile copies a Gallery Link. Saved progress still wins (ADR-0002).
 - Footer: a small, unobtrusive **Kreator** link.
 
+### Edytuj galerię
+- A small **Edytuj** button in the header enters edit mode; **Gotowe** leaves it. The Passphrase is asked for on the first change, not on entering.
+- Edit mode always shows the whole Gallery in Gallery Order: search and the order picker are hidden while it is on.
+- Each tile gets:
+  - a drag handle (⠿) to move it, by touch or mouse; while dragging, the other tiles make room, and dropping saves the new order;
+  - **↑** / **↓** buttons moving it one place, as a fallback to dragging;
+  - **Zmień nazwę**: an inline name field with the same conversion and rules as Dodaj do galerii; a taken name is refused;
+  - **Usuń**: asks **Usunąć `name`?** with **Usuń** / **Anuluj** inside the tile, never in a browser dialog.
+- Every change is saved straight away (one `POST /api/gallery`); the Gallery dims while saving, and a failure puts it back as it was and shows the error. If the Gallery changed on another device meanwhile, the current Gallery is loaded and shown with **Galeria zmieniła się w międzyczasie. Sprawdź ją i spróbuj ponownie.**
+- **Eksportuj** downloads the whole Gallery as `galeria-<YYYY-MM-DD>.json` (the KV value as is), as a backup.
+
 ### Edge cases
+- While loading: **Wczytywanie galerii…**
+- Loading failed: **Nie udało się wczytać galerii** with **Spróbuj ponownie**.
 - Empty list: **Brak wzorów w galerii.**
 - No search matches: **Nie znaleziono wzorów.**
-- A payload that fails to decode is skipped silently (the unit test should catch it first).
+- Opened from an unknown Gallery Link: **Nie ma takiego wzoru w galerii** above the tiles.
 
 ## Creator
 
-- Reached at `#kreator`. The header has a **Galeria** link back to the Gallery.
+- Reached at `/kreator`. The header has a **Galeria** link back to the Gallery.
 
 ### Input
 - Two buttons side by side, **Wzór z pikseli** (Pixel Import) and **Import z obrazka** (Image Import), and below them a field for a pasted Pattern Link to edit an existing pattern.
@@ -154,29 +215,27 @@ Shown above the editor, only for Image Import.
 - A rebuild (colour count, scale or crop) discards manual edits and the undo history (ADR-0006). When there are manual edits, starting to change one of those controls (dragging the **Liczba kolorów** or scale sliders, resizing or moving the crop, a nudge button, re-locking 🔗 when X and Y differ) first asks; a scale number field asks when its new value is committed. Panning or zooming the photo view does not ask. The question is **Zmiana usunie ręczne poprawki. Kontynuować?**; Anuluj puts the control back.
 
 ### Output
-- **Udostępnij**: `navigator.share` with the Share Image attached (opens the Android share sheet, e.g. WhatsApp, which sends it as a photo with the text as caption) — ADR-0007.
-  - Title: the pattern name. Text: `Wzór: <name>`, a newline, then the link. No `url` field, since apps often drop it when files are attached.
-  - The Share Image is the whole pattern in the Gallery tile style (rounded beads with gaps, outlined light colours), at its natural aspect ratio, longest side about 1600 px and shorter side at least about 200 px, on the app background `#f4f3f1`. No crop, padding or text.
-  - It is a PNG named after the pattern like Pobierz PNG (`wzor.png` if the name is empty), prepared whenever the link is, so tapping shares straight away.
-  - When the browser cannot share files (`navigator.canShare({ files })` is false) or the file share fails other than by cancelling, it quietly shares the name and link as before, then falls back to copying.
+- **Udostępnij**: `navigator.share` with the link only; the messaging app builds the preview from the link's Open Graph tags (ADR-0009).
+  - Title: the pattern name. Text: `Wzór: <name>`, a newline, then the link. No `url` field, so the text arrives the same in every app.
+  - Where `navigator.share` is unavailable or fails other than by cancelling, it falls back to copying.
 - **Kopiuj link**: copies to the clipboard.
+- Udostępnij and Kopiuj link always give a Pattern Link, never a Gallery Link (in the Crafting View too).
 - **Pobierz PNG**: downloads the pattern as currently shown (after rotate/flip and manual edits) as a PNG with one pixel per bead, e.g. 10 × 100 beads → 10 × 100 px, named after the pattern. Available even when the pattern is over the link limits.
 - Links generated by the Creator have progress 0 and left→right direction.
-- The site has fixed Open Graph tags for links shared without an image: `og:title` **Koraliki**, `og:description` **Wzory na krosno koralikowe**, and `og:image` an absolute URL to a committed `public/og.png`: a 1200 × 630 Gallery-style render of the first 35 rows of `truskawka_6`, turned on its side to fill the landscape card, on the app background. Every link shows this same card (ADR-0007).
 
 #### Dodaj do galerii
-Only under `pnpm dev` (ADR-0005); absent from the production build. Disabled until there is a link, like the other buttons.
+Available on the deployed site (ADR-0008). Disabled until there is a link, like the other buttons.
 - Clicking it shows a gallery name field in the share card, prefilled from the pattern name.
 - The field converts as you type: lowercase, Polish letters replaced by their base letter (`ą` → `a`, `ł` → `l`, `ż` → `z`, …), spaces and hyphens → `_`, any other character dropped. The result must match `a–z`, `0–9` and `_`, starting with a letter; confirm stays disabled until it does.
-- On confirm, a dev-server plugin reads `src/gallery.ts` from disk and:
-  - **New name**: inserts `name: 'payload',` as one line right after the `= {` line, so it is first in gallery order.
-  - **Name taken, different payload**: the button becomes **Zastąp**; confirming swaps only that entry's payload string, keeping its position and layout (whether the payload is on the name's line or the next one).
-  - **Name taken, identical payload string**: writes nothing and says **`name` jest już w galerii**.
-  - **Same Pattern under other names** (compared by fingerprint): warns **Ten wzór jest już w galerii jako `name`**, listing every such name, but still allows adding.
-- The rest of the file is left byte-for-byte unchanged.
-- The page is not reloaded after the write, so the Creator keeps its state. The Gallery shows the entry on the next page load.
-- Success shows a short message that `gallery.ts` has been updated. Nothing is committed or pushed.
-- Any failure (dev server unreachable, file missing or not in the expected shape, write error) shows the error in the share card and leaves the file unchanged.
+- On confirm, the Passphrase is asked for if this device has none, then the Worker is asked to `check` the name and payload against the current Gallery:
+  - **New name**: added at the top of the Gallery straight away.
+  - **Name taken, different payload**: the button becomes **Zastąp**; confirming replaces that entry's payload, keeping its position.
+  - **Name taken, identical payload**: writes nothing and says **`name` jest już w galerii**.
+  - **Same Pattern under other names**: warns **Ten wzór jest już w galerii jako `name`**, listing every such name; the button becomes **Dodaj mimo to**.
+- The page is not reloaded after the write, so the Creator keeps its state.
+- Success shows **Dodano „`name`” do galerii.** (or **Zastąpiono „`name`” w galerii.**).
+- If the Gallery changed between the check and the write, nothing is written and the share card says **Galeria zmieniła się w międzyczasie. Kliknij „Dodaj” ponownie.**, which checks again.
+- Any other failure (network error, invalid name) shows the error in the share card; nothing is written.
 
 ## Crafting View
 
@@ -238,9 +297,13 @@ Vitest unit tests for the logic:
 - Image Import blocks: whole and fractional scales (X and Y), dropped partial blocks, middle 80% sample area, minimum one-pixel sample, linear-light averaging, transparency blended onto white
 - Image Import scale rules: default scale, slider bounds, lock and re-lock
 - progress rules: done, undo, jump, reset, bounds, and `localStorage` vs link precedence
-- every Gallery payload decodes successfully
-- Dodaj do galerii file edits: name conversion and rules, one- and two-line entries, insert, replace, taken and unchanged names, line endings
+- gallery name conversion and rules
+- Gallery changes: check, add, replace, rename, delete, reorder; taken names, identical payloads, Same Pattern under other names, undecodable payloads, stale revision
+- Passphrase check: missing, wrong, right
+- Gallery Link resolution: known and unknown names
+- Open Graph tags: Pattern Link, Gallery Link, invalid payload, other pages; Polish colour-count plurals
+- Share Image: square crop of tall, wide and small patterns; a valid PNG; fingerprint mismatch refused; CPU time for a 50 × 500 pattern measured
 - Gallery search: case- and diacritic-insensitive name matching
 - Gallery alphabetical order: Polish letters in place, numbers by value
 
-UI is verified by hand on an Android phone.
+UI, drag and drop, and WhatsApp previews are verified by hand on an Android phone.

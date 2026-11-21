@@ -1,12 +1,7 @@
+import { BEAD_H, BEAD_W, CELL_H, CELL_W, GAP, LIGHT_OUTLINE } from '../core/beadGeometry';
 import { luminance, rgbToHex, type Pattern } from '../core/pattern';
 import type { CraftState } from '../core/progress';
 
-// World units; beads are slightly taller than wide, like Delicas on a loom.
-export const BEAD_W = 10;
-export const BEAD_H = 12;
-export const GAP = 1.5;
-export const CELL_W = BEAD_W + GAP;
-export const CELL_H = BEAD_H + GAP;
 const LABEL_W = 26;
 const ARROW_W = 14;
 const PAD = 8;
@@ -14,7 +9,6 @@ const PAD = 8;
 const BACKGROUND = '#e9e8e5';
 const TEXT = '#55524c';
 const CURRENT = '#1f2937';
-export const LIGHT_OUTLINE = '#a8a39a';
 const MAX_FIT_BEAD_PX = 40;
 const TAP_SLOP = 8;
 const TAP_MAX_MS = 500;

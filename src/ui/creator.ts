@@ -1,4 +1,5 @@
-import { decodePattern, encodePattern, PatternLinkError, patternLinkUrl, payloadFromLink } from '../core/codec';
+import { decodePattern, encodePattern, PatternLinkError } from '../core/codec';
+import { patternLinkUrl, payloadFromLink } from '../core/links';
 import { type ColourReducer, createColourReducer, reduceColours } from '../core/colourReduction';
 import {
   colourCounts,
@@ -21,7 +22,6 @@ import { patternFromPixels } from '../core/sourceImage';
 import { adjustColourDialog } from './colourAdjustDialog';
 import { confirmDialog, guardControl, h, toast } from './dom';
 import { createGalleryAdder } from './galleryAdder';
-import { patternShareImage } from './patternThumbnail';
 import { PatternViewer } from './patternViewer';
 import { readPhoto, ScaleSection } from './scaleSection';
 import { swatch } from './swatch';
@@ -35,8 +35,6 @@ export function renderCreator(root: HTMLElement): () => void {
   let colourCount = 0;
   let pattern: Pattern | null = null;
   let link: string | null = null;
-  /** The Share Image for `link`, prepared with it so Udostępnij can share straight from the tap (ADR-0007). */
-  let shareImage: Promise<File | null> | null = null;
   let linkRequest = 0;
   let viewer: PatternViewer | null = null;
   /** Rotations and flips since the import, re-applied when Image Import rebuilds the base. */
@@ -73,7 +71,7 @@ export function renderCreator(root: HTMLElement): () => void {
       'header',
       { class: 'page-header' },
       h('h1', {}, 'Kreator wzoru'),
-      h('a', { class: 'btn', href: import.meta.env.BASE_URL }, 'Galeria'),
+      h('a', { class: 'btn', href: '/' }, 'Galeria'),
     ),
     h(
       'section',
@@ -166,7 +164,6 @@ export function renderCreator(root: HTMLElement): () => void {
       // Too many beads to be shared even rotated; the Skala section says so.
       editor.hidden = true;
       link = null;
-      shareImage = null;
       linkRequest++;
       return;
     }
@@ -280,7 +277,6 @@ export function renderCreator(root: HTMLElement): () => void {
   function setPattern(next: Pattern, { refit = false } = {}) {
     pattern = next;
     link = null;
-    shareImage = null;
     renderEditor(refit);
     refreshLink();
   }
@@ -523,22 +519,22 @@ export function renderCreator(root: HTMLElement): () => void {
   const shareButton = h('button', { class: 'btn btn-primary', onclick: onShare }, 'Udostępnij');
   const copyButton = h('button', { class: 'btn', onclick: onCopy }, 'Kopiuj link');
   const pngButton = h('button', { class: 'btn', onclick: onDownloadPng }, 'Pobierz PNG');
-  // Writes src/gallery.ts through the dev server, so it only exists under `pnpm dev` (ADR-0005).
-  const galleryAdder = import.meta.env.DEV ? createGalleryAdder() : null;
+  // Writes to the Gallery through the Worker, behind the Passphrase (ADR-0008).
+  const galleryAdder = createGalleryAdder();
 
   function shareCard(disabled: boolean) {
     for (const b of [shareButton, copyButton]) b.disabled = disabled || !link;
     // The bitmap needs no link, so it is available even while the pattern is over the link limits.
     pngButton.disabled = !pattern;
-    if (disabled) galleryAdder?.setLink(null, null);
+    if (disabled) galleryAdder.setLink(null, null);
     linkOutput.hidden = disabled;
     return h(
       'section',
       { class: 'card' },
       h('h2', {}, 'Udostępnij'),
-      h('div', { class: 'row' }, shareButton, copyButton, pngButton, galleryAdder?.button),
+      h('div', { class: 'row' }, shareButton, copyButton, pngButton, galleryAdder.button),
       linkOutput,
-      galleryAdder?.panel,
+      galleryAdder.panel,
     );
   }
 
@@ -547,36 +543,26 @@ export function renderCreator(root: HTMLElement): () => void {
     const p = pattern;
     if (!p || !isWithinLimits(p)) {
       link = null;
-      shareImage = null;
-      galleryAdder?.setLink(null, null);
+      galleryAdder.setLink(null, null);
       return;
     }
     // Colours painted down to zero beads stay in the list while editing but not in the link.
     const payload = await encodePattern(withoutUnusedColours(p), INITIAL_STATE);
     if (request !== linkRequest) return;
-    link = patternLinkUrl(location.origin + location.pathname, payload);
-    shareImage = shareImageFile(p);
+    link = patternLinkUrl(location.origin, payload);
     linkOutput.value = link;
     for (const b of [shareButton, copyButton]) b.disabled = false;
-    galleryAdder?.setLink(p, payload);
+    galleryAdder.setLink(p, payload);
   }
 
+  /** Shares only the link: the messaging app builds the preview from the link's own tags (ADR-0009). */
   async function onShare() {
     if (!link || !pattern) return;
     if (!navigator.share) return onCopy();
-    const [url, title, image] = [link, pattern.name, shareImage];
-    const text = `Wzór: ${title}`;
-    const file = await image;
-    // With a file attached, apps often drop `url`, so the link goes in the text (ADR-0007).
-    if (file && navigator.canShare?.({ files: [file] })) {
-      try {
-        return await navigator.share({ title, text: `${text}\n${url}`, files: [file] });
-      } catch (e) {
-        if (isAbort(e)) return;
-      }
-    }
+    const title = pattern.name;
     try {
-      await navigator.share({ title, text, url });
+      // The link goes in the text rather than `url`, so it arrives the same in every app.
+      await navigator.share({ title, text: `Wzór: ${title}\n${link}` });
     } catch (e) {
       if (isAbort(e)) return;
       onCopy();
@@ -641,17 +627,9 @@ function fileName(file: File): string {
   return file.name.replace(/\.[^.]+$/, '');
 }
 
-/** The pattern name without characters file systems reject, for Pobierz PNG and the Share Image. */
+/** The pattern name without characters file systems reject, for Pobierz PNG. */
 function pngFileName(pattern: Pattern): string {
   return `${pattern.name.replace(/[\\/:*?"<>|]/g, '').trim() || 'wzor'}.png`;
-}
-
-function shareImageFile(pattern: Pattern): Promise<File | null> {
-  return new Promise((resolve) => {
-    patternShareImage(pattern).toBlob((blob) => {
-      resolve(blob && new File([blob], pngFileName(pattern), { type: 'image/png' }));
-    }, 'image/png');
-  });
 }
 
 function isAbort(e: unknown): boolean {

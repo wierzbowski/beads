@@ -1,10 +1,9 @@
-import { decodePattern } from '../core/codec';
-import { fingerprint } from '../core/fingerprint';
+import { GALLERY_NAME, toGalleryName } from '../core/galleryData';
 import type { Pattern } from '../core/pattern';
-import { GALLERY_ENDPOINT, GALLERY_NAME, type GalleryWriteResult, toGalleryName } from '../galleryFile';
 import { h } from './dom';
+import { changeGallery, checkGalleryEntry, fetchGallery, isStaleGallery } from './galleryApi';
 
-/** Dodaj do galerii (ADR-0005): only created under `pnpm dev`, writes `src/gallery.ts` through the dev-server plugin. */
+/** Dodaj do galerii (ADR-0008): adds or replaces a Gallery entry through the Worker, behind the Passphrase. */
 export interface GalleryAdder {
   /** Sits in the share card's button row. */
   button: HTMLButtonElement;
@@ -18,7 +17,9 @@ export interface GalleryAdder {
 interface Pending {
   name: string;
   payload: string;
-  replace: boolean;
+  action: 'add' | 'replace';
+  /** The Gallery revision the warning was based on. */
+  revision: number;
 }
 
 export function createGalleryAdder(): GalleryAdder {
@@ -75,65 +76,56 @@ export function createGalleryAdder(): GalleryAdder {
 
   async function onConfirm() {
     const name = nameInput.value;
-    if (confirmButton.disabled || !payload || !pattern) return;
-    const current = { pattern, payload };
+    if (confirmButton.disabled || !payload) return;
+    const current = payload;
     busy = true;
     updateConfirm();
     try {
-      if (pending && pending.name === name && pending.payload === current.payload) {
-        await write(name, current.payload, pending.replace);
+      if (pending && pending.name === name && pending.payload === current) {
+        await write(pending);
       } else {
-        await check(name, current.pattern, current.payload);
+        await check(name, current);
       }
     } catch (e) {
-      show(e instanceof Error ? e.message : String(e), 'error');
+      if (isStaleGallery(e)) {
+        // Changed by someone else since the check: the warnings may no longer hold, so start over.
+        reset();
+        show('Galeria zmieniła się w międzyczasie. Kliknij „Dodaj” ponownie.', 'error');
+      } else {
+        show(e instanceof Error ? e.message : String(e), 'error');
+      }
     } finally {
       busy = false;
       updateConfirm();
     }
   }
 
-  /** Checks the gallery on disk; writes straight away unless there is something to confirm. */
-  async function check(name: string, p: Pattern, newPayload: string) {
-    const { entries } = await request<{ entries: Record<string, string> }>('GET');
-    const existing = entries[name];
-    if (existing === newPayload) return show(`„${name}” jest już w galerii.`, 'muted');
+  /** Asks the Worker about the name and pattern; writes straight away unless there is something to confirm. */
+  async function check(name: string, newPayload: string) {
+    const { revision } = await fetchGallery();
+    const result = await checkGalleryEntry(revision, name, newPayload);
+    if (!result) return;
+    if (result.identical) return show(`„${name}” jest już w galerii.`, 'muted');
 
-    const id = fingerprint(p);
-    const samePattern: string[] = [];
-    for (const [other, otherPayload] of Object.entries(entries)) {
-      if (other === name) continue;
-      try {
-        if (fingerprint((await decodePattern(otherPayload)).pattern) === id) samePattern.push(other);
-      } catch {
-        // A broken entry is the gallery test's job to report.
-      }
-    }
-
+    const next: Pending = { name, payload: newPayload, action: result.taken ? 'replace' : 'add', revision };
     const warnings: string[] = [];
-    if (existing !== undefined) warnings.push(`Nazwa „${name}” jest już w galerii — „Zastąp” podmieni jej wzór.`);
-    if (samePattern.length > 0) warnings.push(`Ten wzór jest już w galerii jako ${samePattern.map((n) => `„${n}”`).join(', ')}.`);
-    if (warnings.length === 0) return write(name, newPayload, false);
+    if (result.taken) warnings.push(`Nazwa „${name}” jest już w galerii — „Zastąp” podmieni jej wzór.`);
+    if (result.samePattern.length > 0) {
+      warnings.push(`Ten wzór jest już w galerii jako ${result.samePattern.map((n) => `„${n}”`).join(', ')}.`);
+    }
+    if (warnings.length === 0) return write(next);
 
-    pending = { name, payload: newPayload, replace: existing !== undefined };
-    confirmButton.textContent = existing !== undefined ? 'Zastąp' : 'Dodaj mimo to';
+    pending = next;
+    confirmButton.textContent = result.taken ? 'Zastąp' : 'Dodaj mimo to';
     show(warnings.join(' '), 'error');
   }
 
-  async function write(name: string, newPayload: string, replace: boolean) {
-    const { result } = await request<{ result: GalleryWriteResult }>('POST', { name, payload: newPayload, replace });
+  async function write({ name, payload: newPayload, action, revision }: Pending) {
+    const gallery = await changeGallery({ revision, action, name, payload: newPayload });
+    if (!gallery) return;
     pending = null;
     confirmButton.textContent = 'Dodaj';
-    if (result === 'taken') {
-      // Someone else (e.g. a hand edit) took the name since the check: start over.
-      return show(`Nazwa „${name}” została w międzyczasie zajęta. Kliknij „Dodaj” ponownie.`, 'error');
-    }
-    const texts: Record<Exclude<GalleryWriteResult, 'taken'>, string> = {
-      added: `Dodano „${name}” do src/gallery.ts.`,
-      replaced: `Zastąpiono „${name}” w src/gallery.ts.`,
-      unchanged: `„${name}” jest już w galerii.`,
-    };
-    show(texts[result], 'muted');
+    show(action === 'add' ? `Dodano „${name}” do galerii.` : `Zastąpiono „${name}” w galerii.`, 'muted');
   }
 
   return {
@@ -147,20 +139,4 @@ export function createGalleryAdder(): GalleryAdder {
       if (changed) reset();
     },
   };
-}
-
-async function request<T>(method: 'GET' | 'POST', body?: unknown): Promise<T> {
-  let res: Response;
-  try {
-    res = await fetch(GALLERY_ENDPOINT, {
-      method,
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-  } catch {
-    throw new Error('Brak połączenia z serwerem deweloperskim (pnpm dev).');
-  }
-  const data = await res.json().catch(() => null);
-  if (!res.ok || data === null) throw new Error(data?.error ?? `Serwer deweloperski odpowiedział błędem ${res.status}.`);
-  return data as T;
 }

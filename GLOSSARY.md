@@ -133,13 +133,25 @@ A shareable address that fully contains a pattern and, optionally, its progress 
 _Avoid_: URL, share code
 
 **Share Image** (*Miniatura*):
-A picture of the whole pattern, drawn as beads, sent together with its pattern link so the recipient sees the pattern before opening it.
-_Avoid_: Thumbnail, preview, link preview, export
+A square picture of the middle of a pattern, drawn as beads, that messaging apps show as the link preview so the recipient sees the pattern before opening it.
+_Avoid_: Thumbnail, preview, export
 
 **Gallery**:
-The published, hand-picked list of named patterns, shown as previews that can be searched and sorted by name. It is the app's home page.
+The published, hand-picked list of named patterns in the gallery order, shown as previews that can be searched or viewed alphabetically. It is the app's home page and is changed from within the app.
 _Avoid_: Library, collection, history, favourites
 
 **Gallery Name**:
 The unique name a pattern is listed under in the gallery, made of the letters a–z, digits and underscores and starting with a letter; it can differ from the pattern's own name.
 _Avoid_: Slug, ID
+
+**Gallery Order** (*Kolejność galerii*):
+The order of the gallery's patterns as arranged by hand; a newly added pattern comes first. Viewing the gallery alphabetically does not change it.
+_Avoid_: Sort order, position
+
+**Gallery Link**:
+A shareable address naming a gallery entry by its gallery name; it always opens the entry's current pattern and carries no progress.
+_Avoid_: Short link, permalink
+
+**Passphrase** (*Hasło*):
+The secret, known only to the people who look after the gallery, needed to change the gallery on a device; viewing and sharing need none.
+_Avoid_: Password, token, login

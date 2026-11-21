@@ -2,3 +2,5 @@ node_modules/
 dist/
 *.local
 *.stackdump
+.wrangler/
+.dev.vars

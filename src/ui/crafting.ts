@@ -1,5 +1,6 @@
 import { encodePattern, type DecodedLink } from '../core/codec';
 import { fingerprint } from '../core/fingerprint';
+import { patternLinkPath } from '../core/links';
 import { colourLetter, colourTotals, rowHint } from '../core/pattern';
 import {
   type CraftState,
@@ -87,7 +88,7 @@ export function renderCrafting(root: HTMLElement, { pattern, state: linkState }:
   function syncUrl() {
     const request = ++urlUpdate;
     encodePattern(pattern, state).then((payload) => {
-      if (request === urlUpdate) history.replaceState(null, '', `#p=${payload}`);
+      if (request === urlUpdate) history.replaceState(null, '', patternLinkPath(payload));
     });
   }
 

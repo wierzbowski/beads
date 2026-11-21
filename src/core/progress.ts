@@ -46,7 +46,13 @@ export interface StateStore {
 
 const KEY_PREFIX = 'beads:';
 
-export function localStateStore(storage: Pick<Storage, 'getItem' | 'setItem'>): StateStore {
+/** The part of `Storage` the store needs, spelled out so the core also type-checks for the Worker, which has no DOM. */
+interface KeyValueStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+export function localStateStore(storage: KeyValueStorage): StateStore {
   return {
     load(fingerprint) {
       try {

@@ -1,0 +1,2 @@
+# Copy to .dev.vars (not committed) for `pnpm dev`. In production: `pnpm wrangler secret put GALLERY_PASSPHRASE`.
+GALLERY_PASSPHRASE=koraliki-dev
