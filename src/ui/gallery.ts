@@ -1,6 +1,17 @@
 import { decodePattern } from '../core/codec';
 import { fingerprint } from '../core/fingerprint';
-import { GALLERY_NAME, type GalleryChange, type GalleryData, type GalleryEntry, toGalleryName } from '../core/galleryData';
+import {
+  GALLERY_NAME,
+  type GalleryChange,
+  type GalleryData,
+  type GalleryEntry,
+  MAX_TAG_LENGTH,
+  MAX_TAGS,
+  sameTag,
+  tagCounts,
+  toGalleryName,
+  toTag,
+} from '../core/galleryData';
 import { galleryLinkPath } from '../core/links';
 import { compareNames, matchesName } from '../core/nameSearch';
 import type { Pattern } from '../core/pattern';
@@ -11,9 +22,11 @@ import { patternThumbnail } from './patternThumbnail';
 
 type SortOrder = 'gallery' | 'name';
 
-/** Kept across visits, so going Back from a pattern keeps the search and order. */
+/** Kept across visits, so going Back from a pattern keeps the search, order and selected Tag. */
 let lastQuery = '';
 let lastOrder: SortOrder = 'gallery';
+/** null for Wszystkie. */
+let lastTag: string | null = null;
 
 export interface GalleryOptions {
   /** Shown above the tiles, e.g. after an unknown Gallery Link. */
@@ -56,6 +69,7 @@ export function renderGallery(root: HTMLElement, { notice }: GalleryOptions = {}
   );
   order.value = lastOrder;
   const controls = h('div', { class: 'gallery-controls' }, search, order);
+  const tagChips = h('div', { class: 'chips gallery-tags', hidden: true });
   const editButton = h('button', { class: 'btn', disabled: true, onclick: toggleEditing }, 'Edytuj');
   const editBar = h(
     'div',
@@ -73,6 +87,7 @@ export function renderGallery(root: HTMLElement, { notice }: GalleryOptions = {}
     h('header', { class: 'page-header' }, h('h1', {}, 'Galeria wzorów'), editButton),
     notice && h('p', { class: 'notice' }, notice),
     controls,
+    tagChips,
     editBar,
     editError,
     grid,
@@ -82,18 +97,40 @@ export function renderGallery(root: HTMLElement, { notice }: GalleryOptions = {}
   root.appendChild(screen);
 
   /** In gallery order, while not editing. */
-  let tiles: { name: string; element: HTMLElement }[] = [];
+  let tiles: { name: string; tags: string[]; element: HTMLElement }[] = [];
 
   function showStatus(...content: (string | Node)[]) {
     status.replaceChildren(...content);
     status.hidden = content.length === 0;
   }
 
+  /** One chip per Tag, counting only the entries shown as tiles; a Tag that is gone falls back to Wszystkie. */
+  function renderTagChips() {
+    const counts = tagCounts(tiles);
+    if (lastTag !== null && !counts.some((c) => c.tag === lastTag)) lastTag = null;
+    const chip = (tag: string | null, label: string) =>
+      h(
+        'button',
+        {
+          class: 'chip tag-chip',
+          ariaPressed: String(tag === lastTag),
+          onclick: () => {
+            lastTag = tag;
+            renderTagChips();
+            applyFilter();
+          },
+        },
+        label,
+      );
+    tagChips.replaceChildren(chip(null, `Wszystkie (${tiles.length})`), ...counts.map((c) => chip(c.tag, `${c.tag} (${c.count})`)));
+    tagChips.hidden = counts.length === 0;
+  }
+
   function applyFilter() {
     if (editing || !gallery) return;
     let visible = 0;
     for (const tile of tiles) {
-      tile.element.hidden = !matchesName(tile.name, search.value);
+      tile.element.hidden = !matchesName(tile.name, search.value) || (lastTag !== null && !tile.tags.includes(lastTag));
       if (!tile.element.hidden) visible++;
     }
     if (visible > 0) showStatus();
@@ -138,6 +175,7 @@ export function renderGallery(root: HTMLElement, { notice }: GalleryOptions = {}
     editBar.hidden = !editing;
     editButton.textContent = editing ? 'Gotowe' : 'Edytuj';
     if (editing) {
+      tagChips.hidden = true;
       // Always the whole Gallery in Gallery Order, so what is moved is what is saved.
       grid.replaceChildren(...gallery.entries.map((entry, index) => editTile(entry, index)));
       showStatus(...(gallery.entries.length === 0 ? ['Brak wzorów w galerii.'] : []));
@@ -147,8 +185,10 @@ export function renderGallery(root: HTMLElement, { notice }: GalleryOptions = {}
     tiles = gallery.entries.flatMap((entry) => {
       const pattern = patterns.get(entry.payload);
       if (!pattern) return [];
-      return [{ name: entry.name, element: galleryTile(entry.name, pattern, store.load(fingerprint(pattern))?.progress ?? 0) }];
+      const progress = store.load(fingerprint(pattern))?.progress ?? 0;
+      return [{ name: entry.name, tags: entry.tags ?? [], element: galleryTile(entry.name, pattern, progress) }];
     });
+    renderTagChips();
     applyOrder();
     applyFilter();
   }
@@ -216,6 +256,7 @@ export function renderGallery(root: HTMLElement, { notice }: GalleryOptions = {}
       h('div', { class: 'tile-preview' }, pattern ? patternThumbnail(pattern) : h('span', { class: 'muted small' }, 'Nie udało się odczytać wzoru')),
       h('div', { class: 'tile-name' }, entry.name),
       h('div', { class: 'muted small' }, pattern ? `${pattern.width} × ${pattern.height}` : '—'),
+      (entry.tags?.length ?? 0) > 0 && h('div', { class: 'muted small tile-tags' }, entry.tags!.join(', ')),
       actions,
     );
     tile.dataset.name = entry.name;
@@ -223,8 +264,85 @@ export function renderGallery(root: HTMLElement, { notice }: GalleryOptions = {}
     function showButtons() {
       actions.replaceChildren(
         h('button', { class: 'btn', onclick: showRename }, 'Zmień nazwę'),
+        h('button', { class: 'btn', onclick: showTags }, 'Tagi'),
         h('button', { class: 'btn', onclick: showDelete }, 'Usuń'),
       );
+    }
+
+    /** Edits a copy of the entry's Tags; Zapisz saves the whole list, including a Tag still typed in the field. */
+    function showTags() {
+      const original = entry.tags ?? [];
+      const tags = [...original];
+      // As the Worker does, only other entries' spellings are suggested and reused.
+      const known = tagCounts(gallery!.entries.filter((e) => e !== entry)).map((c) => c.tag);
+      const chips = h('div', { class: 'chips' });
+      const suggestions = h('datalist', { id: `tags-${index}` }, ...known.map((tag) => h('option', { value: tag })));
+      const input = h('input', {
+        class: 'input',
+        placeholder: 'Nowy tag',
+        ariaLabel: 'Nowy tag',
+        maxLength: MAX_TAG_LENGTH,
+        oninput: update,
+        onkeydown: (e: KeyboardEvent) => {
+          if (e.key === 'Enter') add();
+          if (e.key === 'Escape') showButtons();
+        },
+      });
+      input.setAttribute('list', suggestions.id);
+      const addButton = h('button', { class: 'btn tag-add', ariaLabel: 'Dodaj tag', onclick: add }, '+');
+      const confirm = h('button', { class: 'btn btn-primary', onclick: () => save({ action: 'tags', name: entry.name, tags: withTyped() }) }, 'Zapisz');
+
+      /** The list with the typed Tag added, spelled as the Gallery already spells it. */
+      function withTyped(): string[] {
+        const tag = toTag(input.value);
+        if (!tag || tags.some((t) => sameTag(t, tag))) return tags;
+        return [...tags, known.find((t) => sameTag(t, tag)) ?? tag];
+      }
+
+      function add() {
+        const next = withTyped();
+        if (next.length > MAX_TAGS) return;
+        tags.splice(0, tags.length, ...next);
+        input.value = '';
+        update();
+        input.focus();
+      }
+
+      function update() {
+        chips.replaceChildren(
+          ...tags.map((tag, i) =>
+            h(
+              'span',
+              { class: 'chip' },
+              tag,
+              h(
+                'button',
+                {
+                  class: 'chip-remove',
+                  ariaLabel: `Usuń tag ${tag}`,
+                  onclick: () => {
+                    tags.splice(i, 1);
+                    update();
+                  },
+                },
+                '×',
+              ),
+            ),
+          ),
+        );
+        const next = withTyped();
+        addButton.disabled = next === tags || next.length > MAX_TAGS;
+        confirm.disabled = next.length > MAX_TAGS || (next.length === original.length && next.every((t, i) => t === original[i]));
+      }
+
+      actions.replaceChildren(
+        chips,
+        h('div', { class: 'row' }, input, addButton),
+        suggestions,
+        h('div', { class: 'row' }, confirm, h('button', { class: 'btn', onclick: showButtons }, 'Anuluj')),
+      );
+      update();
+      input.focus();
     }
 
     function showRename() {

@@ -378,6 +378,26 @@ h2 {
   min-height: 44px;
 }
 
+.gallery-tags {
+  margin: -0.25rem 0 1rem;
+}
+
+.tag-chip {
+  min-height: 36px;
+  padding: 0 0.75rem;
+  background: var(--card);
+  color: inherit;
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.tag-chip[aria-pressed='true'] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-text);
+}
+
 .gallery-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -528,6 +548,37 @@ h2 {
 
 .tile-actions p {
   margin: 0;
+}
+
+.tile-tags {
+  overflow-wrap: anywhere;
+}
+
+.tile-actions .chip {
+  max-width: 100%;
+  padding: 0.15rem 0.2rem 0.15rem 0.5rem;
+  font-size: 0.85rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.chip-remove {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 1.1rem;
+  cursor: pointer;
+}
+
+.tile-actions .row .tag-add {
+  flex: none;
+  width: 40px;
+  padding: 0;
 }
 
 .gallery-footer {

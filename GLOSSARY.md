@@ -137,7 +137,7 @@ A square picture of the middle of a pattern, drawn as beads, that messaging apps
 _Avoid_: Thumbnail, preview, export
 
 **Gallery**:
-The published, hand-picked list of named patterns in the gallery order, shown as previews that can be searched or viewed alphabetically. It is the app's home page and is changed from within the app.
+The published, hand-picked list of named patterns in the gallery order, shown as previews that can be searched, filtered by tag or viewed alphabetically. It is the app's home page and is changed from within the app.
 _Avoid_: Library, collection, history, favourites
 
 **Gallery Name**:
@@ -147,6 +147,10 @@ _Avoid_: Slug, ID
 **Gallery Order** (*Kolejność galerii*):
 The order of the gallery's patterns as arranged by hand; a newly added pattern comes first. Viewing the gallery alphabetically does not change it.
 _Avoid_: Sort order, position
+
+**Tag** (*Tag*):
+A short word or phrase attached by hand to a gallery entry, such as `zwierzęta` or `retro`, used to filter the gallery; an entry can have several. Tags belong to the gallery, not to the pattern, so they never travel with a pattern link. Tags that differ only in case or diacritics are the same tag.
+_Avoid_: Category, label, keyword
 
 **Gallery Link**:
 A shareable address naming a gallery entry by its gallery name; it always opens the entry's current pattern and carries no progress.

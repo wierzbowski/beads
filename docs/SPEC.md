@@ -74,7 +74,8 @@ Every page carries Open Graph tags, added by the Worker to `index.html` as it is
 ## Gallery
 
 ### Source
-- One KV value under the key `gallery` (ADR-0008): `{ "revision": <number>, "entries": [{ "name": "<gallery name>", "payload": "<payload>" }, …] }`. Array order is the Gallery Order.
+- One KV value under the key `gallery` (ADR-0008): `{ "revision": <number>, "entries": [{ "name": "<gallery name>", "payload": "<payload>", "tags": ["<tag>", …] }, …] }`. Array order is the Gallery Order.
+- `tags` is optional: an entry without it has no Tags, and an entry whose Tags are all removed is stored without it. Earlier exports and `scripts/gallery-seed.json` stay valid as they are.
 - The gallery name is the entry's key, not the name inside the payload; size and preview are decoded from the payload.
 - New entries go at the top. A corrected pattern replaces its old payload, keeping its position.
 - The initial entries are imported once from the former `src/gallery.ts`; that file is then removed.
@@ -83,11 +84,12 @@ Every page carries Open Graph tags, added by the Worker to `index.html` as it is
 - `GET /api/gallery`: the whole value. Public. Not cached by the browser, so a reload always shows the latest Gallery (KV itself may lag up to about a minute at other locations).
 - `POST /api/gallery`: one change, with the Passphrase in the `Authorization: Bearer …` header and the `revision` the change is based on. Actions:
   - `check { name, payload }`: writes nothing; reports whether the name is taken, whether that entry's payload is identical, and every other gallery name holding the Same Pattern (by fingerprint).
-  - `add { name, payload }`: new entry at the top. Rejected if the name is taken.
-  - `replace { name, payload }`: swaps the entry's payload in place.
-  - `rename { name, newName }`: keeps the position. Rejected if `newName` is taken.
+  - `add { name, payload }`: new entry at the top, with no Tags. Rejected if the name is taken.
+  - `replace { name, payload }`: swaps the entry's payload in place, keeping its Tags.
+  - `rename { name, newName }`: keeps the position and the Tags. Rejected if `newName` is taken.
   - `delete { name }`.
   - `reorder { names }`: the full list of gallery names in the new order; rejected unless it is exactly the current names.
+  - `tags { name, tags }`: replaces the entry's whole list of Tags (see Tagi).
 - The Worker validates every gallery name (rules under Dodaj do galerii) and decodes every payload before writing. On success it bumps `revision` and returns the new value.
 - Errors: wrong or missing Passphrase → 401; a `revision` other than the current one → 409, shown as **Galeria zmieniła się, odśwież**; invalid name or payload, or a taken name → 422 with a Polish message.
 
@@ -99,6 +101,7 @@ Every page carries Open Graph tags, added by the Worker to `index.html` as it is
 ### Layout
 - Search field at the top: filters by gallery name, case- and diacritic-insensitive substring (`zolw` finds `Żółw`), updated as you type.
 - Order picker beside it: **Kolejność galerii** (default) or **Alfabetycznie** (Polish alphabetical order, numbers by value, so `wzór_2` comes before `wzór_10`). Search and order are kept when coming Back to the Gallery.
+- Tag chips under them (see Tagi), when any entry has a Tag.
 - Grid of tiles: 2 columns on a phone, as many as fit on wider screens.
 - Each tile:
   - Preview drawn live from the decoded pattern, scaled to fit a fixed-height box and centred, so tall and wide patterns line up.
@@ -110,20 +113,35 @@ Every page carries Open Graph tags, added by the Worker to `index.html` as it is
 
 ### Edytuj galerię
 - A small **Edytuj** button in the header enters edit mode; **Gotowe** leaves it. The Passphrase is asked for on the first change, not on entering.
-- Edit mode always shows the whole Gallery in Gallery Order: search and the order picker are hidden while it is on.
+- Edit mode always shows the whole Gallery in Gallery Order: search, the order picker and the tag chips are hidden while it is on.
 - Each tile gets:
   - a drag handle (⠿) to move it, by touch or mouse; while dragging, the other tiles make room, and dropping saves the new order;
   - **↑** / **↓** buttons moving it one place, as a fallback to dragging;
+  - its Tags as small muted text, if it has any;
   - **Zmień nazwę**: an inline name field with the same conversion and rules as Dodaj do galerii; a taken name is refused;
+  - **Tagi**: an inline tag editor (see Tagi);
   - **Usuń**: asks **Usunąć `name`?** with **Usuń** / **Anuluj** inside the tile, never in a browser dialog.
 - Every change is saved straight away (one `POST /api/gallery`); the Gallery dims while saving, and a failure puts it back as it was and shows the error. If the Gallery changed on another device meanwhile, the current Gallery is loaded and shown with **Galeria zmieniła się w międzyczasie. Sprawdź ją i spróbuj ponownie.**
-- **Eksportuj** downloads the whole Gallery as `galeria-<YYYY-MM-DD>.json` (the KV value as is), as a backup.
+- **Eksportuj** downloads the whole Gallery as `galeria-<YYYY-MM-DD>.json` (the KV value as is, Tags included), as a backup.
+
+### Tagi
+- Tags belong to the gallery entry, not to the pattern: they are not in the payload, and the Crafting View, Gallery Links and Open Graph tags never show them.
+- There is no separate list of Tags to manage: the Gallery's Tags are whatever its entries have, so a Tag disappears once no entry has it. Renaming a Tag means re-tagging its entries.
+- Form: free text, Polish letters and spaces allowed. The Worker trims each Tag, collapses runs of spaces, lower-cases it (`pl` locale), drops empty ones and duplicates, and stores a Tag that differs from an existing one only in case or diacritics (`zwierzeta` vs `zwierzęta`) under the existing spelling.
+- Limits: at most 30 characters per Tag and 10 Tags per entry; more → 422 with a Polish message.
+- Filter chips (outside edit mode): a wrapping row under the search field, **Wszystkie (`n`)** first, then every Tag in Polish alphabetical order (as Alfabetycznie), each with its count, e.g. **retro (5)**. The selected chip is highlighted; Wszystkie is selected by default.
+  - Counts are of entries whose payload decodes (those shown as tiles), and do not change with the search.
+  - One Tag at a time; tapping a chip selects it. A tile is shown when it has the selected Tag and matches the search.
+  - The selected Tag is kept when coming Back to the Gallery, like search and order (in memory, not in the address).
+  - If the selected Tag no longer exists, Wszystkie is selected. With no Tags in the Gallery at all, the row is hidden.
+- Tag editor (edit mode, **Tagi** on a tile): the entry's Tags as chips with ×, and a field suggesting other entries' Tags as you type; Enter or **+** adds the typed Tag. **Zapisz** saves the whole list in one `tags` change, including a Tag still typed in the field; **Anuluj** (or Escape) drops the edits. Dodaj do galerii sets no Tags.
+- Normal tiles do not show Tags.
 
 ### Edge cases
 - While loading: **Wczytywanie galerii…**
 - Loading failed: **Nie udało się wczytać galerii** with **Spróbuj ponownie**.
 - Empty list: **Brak wzorów w galerii.**
-- No search matches: **Nie znaleziono wzorów.**
+- No search matches (with the selected Tag): **Nie znaleziono wzorów.**
 - Opened from an unknown Gallery Link: **Nie ma takiego wzoru w galerii** above the tiles.
 
 ## Creator
@@ -298,7 +316,9 @@ Vitest unit tests for the logic:
 - Image Import scale rules: default scale, slider bounds, lock and re-lock
 - progress rules: done, undo, jump, reset, bounds, and `localStorage` vs link precedence
 - gallery name conversion and rules
-- Gallery changes: check, add, replace, rename, delete, reorder; taken names, identical payloads, Same Pattern under other names, undecodable payloads, stale revision
+- Gallery changes: check, add, replace, rename, delete, reorder, tags; taken names, identical payloads, Same Pattern under other names, undecodable payloads, stale revision; Tags kept by replace and rename
+- Tags: trimming, lower-casing, empty and duplicate Tags dropped, an existing spelling reused for a case- or diacritic-only difference, length and count limits, an entry with no Tags stored without `tags`, entries without `tags` read as having none
+- Tag chips: alphabetical order, counts leaving out undecodable entries, filtering combined with the search
 - Passphrase check: missing, wrong, right
 - Gallery Link resolution: known and unknown names
 - Open Graph tags: Pattern Link, Gallery Link, invalid payload, other pages; Polish colour-count plurals

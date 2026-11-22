@@ -9,6 +9,7 @@ import {
   handleGalleryRequest,
   parseGalleryRequest,
   passphraseMatches,
+  tagCounts,
   toGalleryName,
 } from './galleryData';
 import { patternFromRows } from './testPatterns';
@@ -129,6 +130,15 @@ describe('handleGalleryRequest', () => {
     expect(await refusal({ revision: 3, action: 'reorder', names: ['zielony', 'zielony'] })).toBe(409);
   });
 
+  it('keeps Tags when replacing or renaming, and adds new entries without any', async () => {
+    const tagged = await apply({ revision: 3, action: 'tags', name: 'czerwony', tags: ['retro'] });
+    const run = (request: GalleryRequest) => handleGalleryRequest(tagged, { ...request, revision: 4 }).then((r) => ('gallery' in r ? r.gallery : null));
+    expect((await run({ revision: 4, action: 'replace', name: 'czerwony', payload: redRenamed }))?.entries[0].tags).toEqual(['retro']);
+    expect((await run({ revision: 4, action: 'rename', name: 'czerwony', newName: 'mak' }))?.entries[0]).toEqual({ name: 'mak', payload: red, tags: ['retro'] });
+    const blue = await encodePattern(patternFromRows(['BB']), START);
+    expect((await run({ revision: 4, action: 'add', name: 'niebieski', payload: blue }))?.entries[0]).toEqual({ name: 'niebieski', payload: blue });
+  });
+
   it('checks a name and payload without changing anything', async () => {
     const check = (name: string, payload: string) => handleGalleryRequest(gallery(), { revision: 3, action: 'check', name, payload });
     expect(await check('nowy', green)).toEqual({ check: { taken: false, identical: false, samePattern: ['zielony'] } });
@@ -137,14 +147,78 @@ describe('handleGalleryRequest', () => {
   });
 });
 
+describe('tags', () => {
+  const tagsOf = async (tags: string[], name = 'zielony', base = gallery()) => {
+    const result = await handleGalleryRequest(base, { revision: base.revision, action: 'tags', name, tags });
+    if (!('gallery' in result)) throw new Error('expected a changed gallery');
+    return result.gallery.entries.find((e) => e.name === name)!.tags;
+  };
+  // The `tags` change never decodes payloads, so these entries need none.
+  const withTags = (redTags: string[], greenTags: string[] = []): GalleryData => ({
+    revision: 3,
+    entries: [
+      { name: 'czerwony', payload: '', tags: redTags },
+      { name: 'zielony', payload: '', tags: greenTags },
+    ],
+  });
+
+  it('trims, collapses spaces and lower-cases, dropping empty and duplicate Tags', async () => {
+    expect(await tagsOf(['  Boże   Narodzenie ', '', ' ', 'RETRO', 'retro', 'Retró'])).toEqual(['boże narodzenie', 'retro']);
+  });
+
+  it('reuses the spelling another entry already has for a case- or diacritic-only difference', async () => {
+    expect(await tagsOf(['Zwierzeta'], 'zielony', withTags(['zwierzęta']))).toEqual(['zwierzęta']);
+  });
+
+  it('lets an entry correct a spelling no other entry uses', async () => {
+    expect(await tagsOf(['zwierzęta'], 'zielony', withTags([], ['zwierzeta']))).toEqual(['zwierzęta']);
+  });
+
+  it('stores an entry whose Tags are all removed without any', async () => {
+    const result = await handleGalleryRequest(withTags(['retro'], ['retro']), { revision: 3, action: 'tags', name: 'zielony', tags: [] });
+    expect('gallery' in result && result.gallery.entries[1]).toEqual({ name: 'zielony', payload: '' });
+  });
+
+  it('refuses a Tag longer than 30 characters and more than 10 Tags', async () => {
+    expect(await tagsOf(['ą'.repeat(30)])).toEqual(['ą'.repeat(30)]);
+    expect(await refusal({ revision: 3, action: 'tags', name: 'zielony', tags: ['a'.repeat(31)] })).toBe(422);
+    const eleven = Array.from({ length: 11 }, (_, i) => `tag ${i}`);
+    expect(await refusal({ revision: 3, action: 'tags', name: 'zielony', tags: eleven })).toBe(422);
+    expect(await refusal({ revision: 3, action: 'tags', name: 'brak', tags: [] })).toBe(409);
+  });
+});
+
+describe('tagCounts', () => {
+  it('lists every Tag alphabetically, Polish letters in place, with how many entries have it', () => {
+    const entries = [
+      { name: 'a', payload: '', tags: ['retro', 'łąka'] },
+      { name: 'b', payload: '', tags: ['retro', 'lato'] },
+      { name: 'c', payload: '' },
+    ];
+    expect(tagCounts(entries)).toEqual([
+      { tag: 'lato', count: 1 },
+      { tag: 'łąka', count: 1 },
+      { tag: 'retro', count: 2 },
+    ]);
+  });
+});
+
 describe('parseGalleryRequest', () => {
   it('accepts well-formed requests', () => {
     const body = { revision: 1, action: 'reorder', names: ['a', 'b'], extra: true };
     expect(parseGalleryRequest(body)).toEqual({ revision: 1, action: 'reorder', names: ['a', 'b'] });
+    expect(parseGalleryRequest({ revision: 1, action: 'tags', name: 'a', tags: ['x'] })).toEqual({ revision: 1, action: 'tags', name: 'a', tags: ['x'] });
   });
 
   it('refuses anything else', () => {
-    for (const body of [null, 'x', { action: 'add' }, { revision: 1, action: 'drop', name: 'a' }, { revision: 1, action: 'add', name: 'a' }]) {
+    for (const body of [
+      null,
+      'x',
+      { action: 'add' },
+      { revision: 1, action: 'drop', name: 'a' },
+      { revision: 1, action: 'add', name: 'a' },
+      { revision: 1, action: 'tags', name: 'a', tags: [1] },
+    ]) {
       expect(() => parseGalleryRequest(body)).toThrow(GalleryError);
     }
   });

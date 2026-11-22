@@ -1,5 +1,6 @@
 import { decodePattern } from './codec';
 import { fingerprint } from './fingerprint';
+import { compareNames, normaliseForSearch } from './nameSearch';
 
 /**
  * The Gallery as stored in one KV value (ADR-0008), and the changes the Worker accepts to it.
@@ -26,6 +27,33 @@ export interface GalleryEntry {
   /** The Gallery's name for the pattern, which may differ from the name inside the payload. */
   name: string;
   payload: string;
+  /** Left out when the entry has no Tags. */
+  tags?: string[];
+}
+
+export const MAX_TAG_LENGTH = 30;
+export const MAX_TAGS = 10;
+
+/** Trims, collapses spaces and lower-cases typed text towards a Tag; empty when nothing is left. */
+export function toTag(text: string): string {
+  return text.trim().replace(/\s+/g, ' ').toLocaleLowerCase('pl');
+}
+
+/** Tags that differ only in case or diacritics are the same Tag. */
+export function sameTag(a: string, b: string): boolean {
+  return normaliseForSearch(a) === normaliseForSearch(b);
+}
+
+export interface TagCount {
+  tag: string;
+  count: number;
+}
+
+/** Every Tag the given entries have, in alphabetical order, with how many of them have it. */
+export function tagCounts(entries: Pick<GalleryEntry, 'tags'>[]): TagCount[] {
+  const counts = new Map<string, number>();
+  for (const entry of entries) for (const tag of entry.tags ?? []) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+  return [...counts].map(([tag, count]) => ({ tag, count })).sort((a, b) => compareNames(a.tag, b.tag));
 }
 
 export interface GalleryData {
@@ -41,7 +69,8 @@ export type GalleryChange =
   | { action: 'replace'; name: string; payload: string }
   | { action: 'rename'; name: string; newName: string }
   | { action: 'delete'; name: string }
-  | { action: 'reorder'; names: string[] };
+  | { action: 'reorder'; names: string[] }
+  | { action: 'tags'; name: string; tags: string[] };
 
 export type GalleryRequest = { revision: number } & (GalleryChange | { action: 'check'; name: string; payload: string });
 
@@ -116,7 +145,31 @@ async function changedEntries(entries: GalleryEntry[], change: GalleryChange): P
       if (!sameNames) throw new GalleryError(409, STALE_REVISION_MESSAGE);
       return change.names.map((n) => find(entries, n)!);
     }
+    case 'tags': {
+      existing(entries, change.name);
+      const tags = cleanTags(entries, change.name, change.tags);
+      return entries.map((e) => {
+        if (e.name !== change.name) return e;
+        const { tags: _, ...rest } = e;
+        return tags.length > 0 ? { ...rest, tags } : rest;
+      });
+    }
   }
+}
+
+/** The Tags as they will be stored: cleaned, without duplicates, spelled as the rest of the Gallery already spells them. */
+function cleanTags(entries: GalleryEntry[], name: string, given: string[]): string[] {
+  // The entry's own Tags are left out, so a misspelt Tag used nowhere else can be corrected.
+  const spellings = entries.filter((e) => e.name !== name).flatMap((e) => e.tags ?? []);
+  const tags: string[] = [];
+  for (const text of given) {
+    const tag = toTag(text);
+    if (!tag || tags.some((t) => sameTag(t, tag))) continue;
+    if ([...tag].length > MAX_TAG_LENGTH) throw new GalleryError(422, `Tag „${tag}” jest za długi (najwyżej ${MAX_TAG_LENGTH} znaków).`);
+    tags.push(spellings.find((t) => sameTag(t, tag)) ?? tag);
+  }
+  if (tags.length > MAX_TAGS) throw new GalleryError(422, `Wzór może mieć najwyżej ${MAX_TAGS} tagów.`);
+  return tags;
 }
 
 function find(entries: GalleryEntry[], name: string): GalleryEntry | undefined {
@@ -166,6 +219,9 @@ export function parseGalleryRequest(body: unknown): GalleryRequest {
     case 'reorder':
       if (!Array.isArray(r.names) || !r.names.every(isString)) throw invalid();
       return { revision: r.revision, action: r.action, names: r.names };
+    case 'tags':
+      if (!isString(r.name) || !Array.isArray(r.tags) || !r.tags.every(isString)) throw invalid();
+      return { revision: r.revision, action: r.action, name: r.name, tags: r.tags };
     default:
       throw invalid();
   }
