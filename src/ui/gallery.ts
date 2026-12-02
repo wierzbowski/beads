@@ -5,6 +5,7 @@ import {
   type GalleryChange,
   type GalleryData,
   type GalleryEntry,
+  isReservedTag,
   MAX_TAG_LENGTH,
   MAX_TAGS,
   sameTag,
@@ -25,8 +26,10 @@ type SortOrder = 'gallery' | 'name';
 /** Kept across visits, so going Back from a pattern keeps the search, order and selected Tag. */
 let lastQuery = '';
 let lastOrder: SortOrder = 'gallery';
-/** null for Wszystkie. */
-let lastTag: string | null = null;
+/** Stands for Nieotagowane in the selected Tag. */
+const UNTAGGED = Symbol('untagged');
+/** null for Wszystkie, UNTAGGED for Nieotagowane. */
+let lastTag: string | typeof UNTAGGED | null = null;
 
 export interface GalleryOptions {
   /** Shown above the tiles, e.g. after an unknown Gallery Link. */
@@ -104,11 +107,15 @@ export function renderGallery(root: HTMLElement, { notice }: GalleryOptions = {}
     status.hidden = content.length === 0;
   }
 
-  /** One chip per Tag, counting only the entries shown as tiles; a Tag that is gone falls back to Wszystkie. */
+  /**
+   * Wszystkie, Nieotagowane (when some tiles have no Tags), then one chip per Tag, counting only the entries shown as tiles.
+   * A selection that is gone falls back to Wszystkie.
+   */
   function renderTagChips() {
     const counts = tagCounts(tiles);
-    if (lastTag !== null && !counts.some((c) => c.tag === lastTag)) lastTag = null;
-    const chip = (tag: string | null, label: string) =>
+    const untagged = tiles.filter((t) => t.tags.length === 0).length;
+    if (lastTag === UNTAGGED ? untagged === 0 : lastTag !== null && !counts.some((c) => c.tag === lastTag)) lastTag = null;
+    const chip = (tag: typeof lastTag, label: string) =>
       h(
         'button',
         {
@@ -122,15 +129,25 @@ export function renderGallery(root: HTMLElement, { notice }: GalleryOptions = {}
         },
         label,
       );
-    tagChips.replaceChildren(chip(null, `Wszystkie (${tiles.length})`), ...counts.map((c) => chip(c.tag, `${c.tag} (${c.count})`)));
+    tagChips.replaceChildren(
+      chip(null, `Wszystkie (${tiles.length})`),
+      ...(untagged > 0 ? [chip(UNTAGGED, `Nieotagowane (${untagged})`)] : []),
+      ...counts.map((c) => chip(c.tag, `${c.tag} (${c.count})`)),
+    );
     tagChips.hidden = counts.length === 0;
+  }
+
+  function hasSelectedTag(tags: string[]): boolean {
+    if (lastTag === null) return true;
+    if (lastTag === UNTAGGED) return tags.length === 0;
+    return tags.includes(lastTag);
   }
 
   function applyFilter() {
     if (editing || !gallery) return;
     let visible = 0;
     for (const tile of tiles) {
-      tile.element.hidden = !matchesName(tile.name, search.value) || (lastTag !== null && !tile.tags.includes(lastTag));
+      tile.element.hidden = !matchesName(tile.name, search.value) || !hasSelectedTag(tile.tags);
       if (!tile.element.hidden) visible++;
     }
     if (visible > 0) showStatus();
@@ -186,7 +203,8 @@ export function renderGallery(root: HTMLElement, { notice }: GalleryOptions = {}
       const pattern = patterns.get(entry.payload);
       if (!pattern) return [];
       const progress = store.load(fingerprint(pattern))?.progress ?? 0;
-      return [{ name: entry.name, tags: entry.tags ?? [], element: galleryTile(entry.name, pattern, progress) }];
+      const tags = entry.tags ?? [];
+      return [{ name: entry.name, tags, element: galleryTile(entry.name, tags, pattern, progress) }];
     });
     renderTagChips();
     applyOrder();
@@ -291,6 +309,7 @@ export function renderGallery(root: HTMLElement, { notice }: GalleryOptions = {}
       input.setAttribute('list', suggestions.id);
       const addButton = h('button', { class: 'btn tag-add', ariaLabel: 'Dodaj tag', onclick: add }, '+');
       const confirm = h('button', { class: 'btn btn-primary', onclick: () => save({ action: 'tags', name: entry.name, tags: withTyped() }) }, 'Zapisz');
+      const reservedError = h('p', { class: 'error small', hidden: true });
 
       /** The list with the typed Tag added, spelled as the Gallery already spells it. */
       function withTyped(): string[] {
@@ -301,7 +320,7 @@ export function renderGallery(root: HTMLElement, { notice }: GalleryOptions = {}
 
       function add() {
         const next = withTyped();
-        if (next.length > MAX_TAGS) return;
+        if (isReservedTag(toTag(input.value)) || next.length > MAX_TAGS) return;
         tags.splice(0, tags.length, ...next);
         input.value = '';
         update();
@@ -331,13 +350,18 @@ export function renderGallery(root: HTMLElement, { notice }: GalleryOptions = {}
           ),
         );
         const next = withTyped();
-        addButton.disabled = next === tags || next.length > MAX_TAGS;
-        confirm.disabled = next.length > MAX_TAGS || (next.length === original.length && next.every((t, i) => t === original[i]));
+        const typed = toTag(input.value);
+        const reserved = isReservedTag(typed);
+        reservedError.textContent = `„${typed}” nie może być tagiem.`;
+        reservedError.hidden = !reserved;
+        addButton.disabled = reserved || next === tags || next.length > MAX_TAGS;
+        confirm.disabled = reserved || next.length > MAX_TAGS || (next.length === original.length && next.every((t, i) => t === original[i]));
       }
 
       actions.replaceChildren(
         chips,
         h('div', { class: 'row' }, input, addButton),
+        reservedError,
         suggestions,
         h('div', { class: 'row' }, confirm, h('button', { class: 'btn', onclick: showButtons }, 'Anuluj')),
       );
@@ -435,7 +459,7 @@ export function renderGallery(root: HTMLElement, { notice }: GalleryOptions = {}
   };
 }
 
-function galleryTile(name: string, pattern: Pattern, progress: number) {
+function galleryTile(name: string, tags: string[], pattern: Pattern, progress: number) {
   const total = pattern.height;
   return h(
     'a',
@@ -443,6 +467,7 @@ function galleryTile(name: string, pattern: Pattern, progress: number) {
     h('div', { class: 'tile-preview' }, patternThumbnail(pattern)),
     h('div', { class: 'tile-name' }, name),
     h('div', { class: 'muted small' }, `${pattern.width} × ${pattern.height}`),
+    tags.length > 0 && h('div', { class: 'muted small tile-tags' }, tags.join(', ')),
     progress > 0 && tileProgress(progress, total),
   );
 }

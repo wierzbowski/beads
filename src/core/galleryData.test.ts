@@ -186,6 +186,11 @@ describe('tags', () => {
     expect(await refusal({ revision: 3, action: 'tags', name: 'zielony', tags: eleven })).toBe(422);
     expect(await refusal({ revision: 3, action: 'tags', name: 'brak', tags: [] })).toBe(409);
   });
+
+  it('refuses the tag filter labels Wszystkie and Nieotagowane, in any case or spelling', async () => {
+    for (const tag of ['Wszystkie', 'wszystkie', 'NIEOTAGOWANE', ' nieotagowane '])
+      expect(await refusal({ revision: 3, action: 'tags', name: 'zielony', tags: ['retro', tag] })).toBe(422);
+  });
 });
 
 describe('tagCounts', () => {

@@ -107,6 +107,7 @@ Every page carries Open Graph tags, added by the Worker to `index.html` as it is
   - Preview drawn live from the decoded pattern, scaled to fit a fixed-height box and centred, so tall and wide patterns line up.
   - Gallery name.
   - Size, e.g. `17 × 67`.
+  - Its Tags as small muted text, comma-separated, if it has any.
   - Progress saved on this device, if any: `done / total` with a thin bar, or **Ukończony** when finished. Nothing for patterns never started.
 - Each tile is a link to its Gallery Link (`/g/<gallery name>`), opened as a normal navigation, so Back returns to the Gallery and long-pressing a tile copies a Gallery Link. Saved progress still wins (ADR-0002).
 - Footer: a small, unobtrusive **Kreator** link.
@@ -129,13 +130,14 @@ Every page carries Open Graph tags, added by the Worker to `index.html` as it is
 - There is no separate list of Tags to manage: the Gallery's Tags are whatever its entries have, so a Tag disappears once no entry has it. Renaming a Tag means re-tagging its entries.
 - Form: free text, Polish letters and spaces allowed. The Worker trims each Tag, collapses runs of spaces, lower-cases it (`pl` locale), drops empty ones and duplicates, and stores a Tag that differs from an existing one only in case or diacritics (`zwierzeta` vs `zwierzęta`) under the existing spelling.
 - Limits: at most 30 characters per Tag and 10 Tags per entry; more → 422 with a Polish message.
-- Filter chips (outside edit mode): a wrapping row under the search field, **Wszystkie (`n`)** first, then every Tag in Polish alphabetical order (as Alfabetycznie), each with its count, e.g. **retro (5)**. The selected chip is highlighted; Wszystkie is selected by default.
+- Reserved: **Wszystkie** and **Nieotagowane** (in any case or diacritics) are the filter's own chips and can't be Tags; the Worker refuses them with 422 **„`tag`” nie może być tagiem.**, and the tag editor shows the same message and disables **+** and **Zapisz** while one is typed.
+- Filter chips (outside edit mode): a wrapping row under the search field, **Wszystkie (`n`)** first, then **Nieotagowane (`n`)** when some entries have no Tags, then every Tag in Polish alphabetical order (as Alfabetycznie), each with its count, e.g. **retro (5)**. The selected chip is highlighted; Wszystkie is selected by default.
   - Counts are of entries whose payload decodes (those shown as tiles), and do not change with the search.
-  - One Tag at a time; tapping a chip selects it. A tile is shown when it has the selected Tag and matches the search.
+  - One chip at a time; tapping a chip selects it. A tile is shown when it has the selected Tag (with Nieotagowane: when it has no Tags) and matches the search.
   - The selected Tag is kept when coming Back to the Gallery, like search and order (in memory, not in the address).
-  - If the selected Tag no longer exists, Wszystkie is selected. With no Tags in the Gallery at all, the row is hidden.
+  - If the selected Tag no longer exists (or Nieotagowane is selected and every entry now has Tags), Wszystkie is selected. With no Tags in the Gallery at all, the row is hidden.
 - Tag editor (edit mode, **Tagi** on a tile): the entry's Tags as chips with ×, and a field suggesting other entries' Tags as you type; Enter or **+** adds the typed Tag. **Zapisz** saves the whole list in one `tags` change, including a Tag still typed in the field; **Anuluj** (or Escape) drops the edits. Dodaj do galerii sets no Tags.
-- Normal tiles do not show Tags.
+- Tiles show their Tags both in and outside edit mode.
 
 ### Edge cases
 - While loading: **Wczytywanie galerii…**
@@ -149,8 +151,13 @@ Every page carries Open Graph tags, added by the Worker to `index.html` as it is
 - Reached at `/kreator`. The header has a **Galeria** link back to the Gallery.
 
 ### Input
-- Two buttons side by side, **Wzór z pikseli** (Pixel Import) and **Import z obrazka** (Image Import), and below them a field for a pasted Pattern Link to edit an existing pattern.
-- All three lead into the same editor (Colour Reduction, Editing, Output below).
+- Two buttons side by side, **Wzór z pikseli** (Pixel Import) and **Import z obrazka** (Image Import), each opening a file picker.
+- Under them, two secondary buttons, **Wzór z pikseli ze schowka** and **Import z obrazka ze schowka**, doing the same with the first image in the clipboard (`navigator.clipboard.read()`), named `schowek`. Firefox may first show its own **Wklej** prompt. Refused with a Polish message when:
+  - the browser can't read the clipboard: **Ta przeglądarka nie pozwala odczytać obrazka ze schowka.**
+  - access is denied or the prompt dismissed: **Brak dostępu do schowka.**
+  - the clipboard holds no image: **W schowku nie ma obrazka. Skopiuj obrazek i spróbuj ponownie.**
+- Below them, a field for a pasted Pattern Link to edit an existing pattern.
+- All of them lead into the same editor (Colour Reduction, Editing, Output below).
 - Any number of colours is accepted; Colour Reduction brings it to at most 32 (see below).
 - A result that fits only sideways (e.g. 67 × 17) is loaded so it can be rotated. Sharing stays disabled until the pattern is at most 50 wide and 500 tall.
 - Palette is ordered from the most used colour.
@@ -317,7 +324,7 @@ Vitest unit tests for the logic:
 - progress rules: done, undo, jump, reset, bounds, and `localStorage` vs link precedence
 - gallery name conversion and rules
 - Gallery changes: check, add, replace, rename, delete, reorder, tags; taken names, identical payloads, Same Pattern under other names, undecodable payloads, stale revision; Tags kept by replace and rename
-- Tags: trimming, lower-casing, empty and duplicate Tags dropped, an existing spelling reused for a case- or diacritic-only difference, length and count limits, an entry with no Tags stored without `tags`, entries without `tags` read as having none
+- Tags: trimming, lower-casing, empty and duplicate Tags dropped, an existing spelling reused for a case- or diacritic-only difference, length and count limits, reserved names refused, an entry with no Tags stored without `tags`, entries without `tags` read as having none
 - Tag chips: alphabetical order, counts leaving out undecodable entries, filtering combined with the search
 - Passphrase check: missing, wrong, right
 - Gallery Link resolution: known and unknown names

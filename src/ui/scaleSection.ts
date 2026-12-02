@@ -41,8 +41,8 @@ export interface Photo {
   ratio: number;
 }
 
-export async function readPhoto(file: File, name: string): Promise<Photo> {
-  const full = await createImageBitmap(file, { premultiplyAlpha: 'none' });
+export async function readPhoto(image: Blob, name: string): Promise<Photo> {
+  const full = await createImageBitmap(image, { premultiplyAlpha: 'none' });
   const { width, height } = full;
   const ratio = Math.min(1, MAX_WORKING_SIDE / Math.max(width, height));
   let bitmap = full;

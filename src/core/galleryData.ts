@@ -44,6 +44,13 @@ export function sameTag(a: string, b: string): boolean {
   return normaliseForSearch(a) === normaliseForSearch(b);
 }
 
+/** Labels of the tag filter's own chips, so no Tag may be named like them. */
+export const RESERVED_TAGS = ['Wszystkie', 'Nieotagowane'];
+
+export function isReservedTag(tag: string): boolean {
+  return RESERVED_TAGS.some((reserved) => sameTag(reserved, tag));
+}
+
 export interface TagCount {
   tag: string;
   count: number;
@@ -165,6 +172,7 @@ function cleanTags(entries: GalleryEntry[], name: string, given: string[]): stri
   for (const text of given) {
     const tag = toTag(text);
     if (!tag || tags.some((t) => sameTag(t, tag))) continue;
+    if (isReservedTag(tag)) throw new GalleryError(422, `„${tag}” nie może być tagiem.`);
     if ([...tag].length > MAX_TAG_LENGTH) throw new GalleryError(422, `Tag „${tag}” jest za długi (najwyżej ${MAX_TAG_LENGTH} znaków).`);
     tags.push(spellings.find((t) => sameTag(t, tag)) ?? tag);
   }

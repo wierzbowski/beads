@@ -27,6 +27,8 @@ import { readPhoto, ScaleSection } from './scaleSection';
 import { swatch } from './swatch';
 
 const numberFormat = new Intl.NumberFormat('pl-PL');
+/** Pattern name for an image pasted from the clipboard, which has no file name. */
+const CLIPBOARD_NAME = 'schowek';
 
 export function renderCreator(root: HTMLElement): () => void {
   /** Every colour of the source image, with the same rotation/flip as `pattern`. */
@@ -88,6 +90,12 @@ export function renderCreator(root: HTMLElement): () => void {
         h('label', { class: 'btn btn-primary' }, 'Wzór z pikseli', pixelInput),
         h('label', { class: 'btn btn-primary' }, 'Import z obrazka', imageInput),
       ),
+      h(
+        'div',
+        { class: 'row clipboard-imports' },
+        h('button', { class: 'btn', onclick: () => fromClipboard(pixelImport) }, 'Wzór z pikseli ze schowka'),
+        h('button', { class: 'btn', onclick: () => fromClipboard(imageImport) }, 'Import z obrazka ze schowka'),
+      ),
       h('p', { class: 'muted or' }, 'albo edytuj istniejący wzór:'),
       h(
         'div',
@@ -106,13 +114,34 @@ export function renderCreator(root: HTMLElement): () => void {
     loadError.hidden = false;
   }
 
-  async function onPixelFile() {
+  function onPixelFile() {
     const file = pixelInput.files?.[0];
     pixelInput.value = '';
-    if (!file) return;
+    if (file) pixelImport(file, fileName(file));
+  }
+
+  function onImageFile() {
+    const file = imageInput.files?.[0];
+    imageInput.value = '';
+    if (file) imageImport(file, fileName(file));
+  }
+
+  /** Runs Pixel Import or Image Import on the image in the clipboard. */
+  async function fromClipboard(importImage: (image: Blob, name: string) => Promise<void>) {
     loadError.hidden = true;
     try {
-      const result = await readSourceImage(file, fileName(file));
+      const result = await clipboardImage();
+      if (!result.ok) return showLoadError(result.error);
+      await importImage(result.image, CLIPBOARD_NAME);
+    } catch {
+      showLoadError('Nie udało się odczytać schowka.');
+    }
+  }
+
+  async function pixelImport(image: Blob, name: string) {
+    loadError.hidden = true;
+    try {
+      const result = await readSourceImage(image, name);
       if (!result.ok) return showLoadError(result.error);
       startEditing(result.pattern, createColourReducer(result.pattern));
     } catch {
@@ -120,13 +149,10 @@ export function renderCreator(root: HTMLElement): () => void {
     }
   }
 
-  async function onImageFile() {
-    const file = imageInput.files?.[0];
-    imageInput.value = '';
-    if (!file) return;
+  async function imageImport(image: Blob, name: string) {
     loadError.hidden = true;
     try {
-      const photo = await readPhoto(file, fileName(file));
+      const photo = await readPhoto(image, name);
       resetSource();
       scaleSection = new ScaleSection(
         photo,
@@ -636,8 +662,26 @@ function isAbort(e: unknown): boolean {
   return e instanceof DOMException && e.name === 'AbortError';
 }
 
-async function readSourceImage(file: File, name: string) {
-  const bitmap = await createImageBitmap(file, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+/** The first image in the clipboard, or a Polish message saying why there is none. */
+async function clipboardImage(): Promise<{ ok: true; image: Blob } | { ok: false; error: string }> {
+  if (!navigator.clipboard?.read) return { ok: false, error: 'Ta przeglądarka nie pozwala odczytać obrazka ze schowka.' };
+  let items: ClipboardItems;
+  try {
+    items = await navigator.clipboard.read();
+  } catch (e) {
+    // Firefox shows its own Wklej prompt; dismissing it lands here too.
+    if (e instanceof DOMException && e.name === 'NotAllowedError') return { ok: false, error: 'Brak dostępu do schowka.' };
+    throw e;
+  }
+  for (const item of items) {
+    const type = item.types.find((t) => t.startsWith('image/'));
+    if (type) return { ok: true, image: await item.getType(type) };
+  }
+  return { ok: false, error: 'W schowku nie ma obrazka. Skopiuj obrazek i spróbuj ponownie.' };
+}
+
+async function readSourceImage(image: Blob, name: string) {
+  const bitmap = await createImageBitmap(image, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
   const { width, height } = bitmap;
   // Oversized images (e.g. photos) are rejected by size alone, without reading their pixels.
   if (width > MAX_HEIGHT || height > MAX_HEIGHT) {
